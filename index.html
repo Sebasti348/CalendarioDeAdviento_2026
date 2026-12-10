@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Calendario de Adviento - Diciembre</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,600;0,700;1,600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="snow-container" id="snowContainer" aria-hidden="true"></div>
+
+  <header class="app-header">
+    <div class="header-badge" id="dateBadge">Cargando fecha...</div>
+    <h1>Nuestro Calendario de Diciembre</h1>
+    <p class="subtitle">Cada día esconde un recuerdo, un vale o una sorpresa. Tocá las cajas disponibles para abrir su envoltorio.</p>
+
+    <div class="toolbar">
+      <button type="button" class="btn-toggle-edit" id="toggleEditBtn">
+        ✏️ Modo Edición: Activado
+      </button>
+    </div>
+  </header>
+
+  <main class="calendar-wrapper">
+    <section class="calendar-grid" id="calendarGrid" aria-label="Calendario de Adviento del 1 al 31 de diciembre"></section>
+  </main>
+
+  <!-- Modal interactivo de sorpresa -->
+  <div class="modal-overlay" id="surpriseModal" aria-hidden="true">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <button type="button" class="modal-close" id="closeModalBtn" aria-label="Cerrar">&times;</button>
+
+      <div class="modal-header">
+        <span class="modal-day-pill" id="modalDayPill">Día 1</span>
+        <h2 id="modalTitle">Sorpresa del día</h2>
+      </div>
+
+      <!-- Contenedor multimedia (Imagen o Video con audio) -->
+      <div class="media-stage" id="mediaStage">
+        <div class="media-placeholder" id="mediaPlaceholder">
+          <span>🎁</span>
+          <p>Todavía no cargaste una foto o video para este día.</p>
+        </div>
+        <img id="modalImage" class="hidden" alt="Sorpresa del día" />
+        <video id="modalVideo" class="hidden" controls playsinline></video>
+      </div>
+
+      <!-- Mensaje de la tarjeta -->
+      <p class="modal-message" id="modalMessage"></p>
+
+      <!-- Panel para subir imagen/video y editar texto -->
+      <form class="editor-panel" id="editorPanel">
+        <div class="editor-divider"><span>Personalizar esta tarjeta</span></div>
+
+        <label class="file-dropzone" for="mediaInput">
+          <input type="file" id="mediaInput" accept="image/*,video/*" />
+          <span class="file-icon">📁</span>
+          <span id="fileLabelText">Subir imagen o video (con audio)</span>
+        </label>
+
+        <textarea id="messageInput" rows="2" placeholder="Escribí una dedicatoria, pista o vale para este día..."></textarea>
+
+        <div class="editor-actions">
+          <button type="button" class="btn-secondary" id="clearMediaBtn">Quitar archivo</button>
+          <button type="submit" class="btn-primary">Guardar en este día</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Notificación flotante para días bloqueados -->
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="script.js"></script>
+</body>
+</html>
