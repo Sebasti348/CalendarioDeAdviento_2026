@@ -47,6 +47,69 @@ const CARD_SIZES = {
 const CARD_THEMES = ['theme-crimson', 'theme-emerald', 'theme-navy', 'theme-plum'];
 
 // =========================================================
+// NUBE: FIRESTORE + CLOUDINARY (activo si Firebase está configurado)
+// =========================================================
+const CloudSync = {
+  enabled: false,
+  uid: null,
+
+  async init() {
+    if (!firebaseConfigured || !window.firebaseAuth || !window.firebaseDb) return false;
+    try {
+      const { signInWithEmailAndPassword } = window.firebaseFns;
+      const cred = await signInWithEmailAndPassword(window.firebaseAuth, FIREBASE_TEST_EMAIL, FIREBASE_TEST_PASSWORD);
+      this.uid = cred.user.uid;
+      this.enabled = true;
+      console.log('☁️ Sesión iniciada:', cred.user.email);
+      return true;
+    } catch (e) {
+      console.error('❌ Firebase no disponible, usando almacenamiento local:', e.message);
+      return false;
+    }
+  },
+
+  docRef() {
+    const { doc } = window.firebaseFns;
+    return doc(window.firebaseDb, 'adviento', this.uid);
+  },
+
+  async load() {
+    const { getDoc } = window.firebaseFns;
+    const snap = await getDoc(this.docRef());
+    return snap.exists() ? snap.data() : null;
+  },
+
+  async saveDay(day, record) {
+    const { setDoc } = window.firebaseFns;
+    await setDoc(this.docRef(), { days: { [day]: record } }, { merge: true });
+  },
+
+  async saveOpenedDays(days) {
+    const { setDoc } = window.firebaseFns;
+    await setDoc(this.docRef(), { openedDays: days }, { merge: true });
+  },
+
+  async uploadFile(file) {
+    if (!CLOUDINARY_CLOUD_NAME || CLOUDINARY_CLOUD_NAME === 'TU_CLOUD_NAME' ||
+        !CLOUDINARY_UPLOAD_PRESET || CLOUDINARY_UPLOAD_PRESET === 'TU_PRESET') {
+      throw new Error('Configura CLOUDINARY_CLOUD_NAME y CLOUDINARY_UPLOAD_PRESET en firebase-config.js');
+    }
+    const isVideo = file.type.startsWith('video/');
+    const formData = new FormData();
+    formData.append('file', file);
+    formData.append('upload_preset', CLOUDINARY_UPLOAD_PRESET);
+    formData.append('folder', 'adviento');
+    const res = await fetch(
+      `https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME}/${isVideo ? 'video' : 'image'}/upload`,
+      { method: 'POST', body: formData }
+    );
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error?.message || 'Error de Cloudinary');
+    return { url: data.secure_url, type: isVideo ? 'video' : 'image' };
+  }
+};
+
+// =========================================================
 // BASE DE DATOS LOCAL (IndexedDB) PARA GUARDAR FOTOS Y VIDEOS PESADOS
 // =========================================================
 const CalendarDB = {
@@ -147,7 +210,10 @@ function getDayData(day) {
   if (custom) {
     let url = base.mediaUrl;
     let type = base.mediaType;
-    if (custom.blob) {
+    if (custom.mediaUrl) {
+      url = custom.mediaUrl;
+      type = custom.mediaType || '';
+    } else if (custom.blob) {
       url = URL.createObjectURL(custom.blob);
       activeObjectUrls.push(url);
       type = custom.mediaType;
@@ -236,6 +302,7 @@ function handleCardClick(day, cardElement, isUnlocked) {
   if (!wasAlreadyOpened) {
     openedDays.push(day);
     localStorage.setItem('adviento_opened_days', JSON.stringify(openedDays));
+    if (CloudSync.enabled) CloudSync.saveOpenedDays(openedDays).catch(() => {});
     cardElement.classList.add('opened');
     // Esperar a que se abra el envoltorio antes de mostrar el modal
     setTimeout(() => openSurpriseModal(day), 520);
@@ -332,17 +399,45 @@ editorPanel.addEventListener('submit', async (e) => {
   if (!activeDay) return;
 
   const existing = savedMediaMap[activeDay] || {};
+  let mediaUrl = existing.mediaUrl || '';
+  let mediaType = existing.mediaType || '';
+  let blob = existing.blob || null;
+
+  if (pendingFile) {
+    if (CloudSync.enabled) {
+      try {
+        showToast('⏳ Subiendo archivo a la nube...');
+        const uploaded = await CloudSync.uploadFile(pendingFile);
+        mediaUrl = uploaded.url;
+        mediaType = uploaded.type;
+        blob = null;
+      } catch (err) {
+        console.error('❌ Error subiendo a Cloudinary:', err);
+        alert('Error al subir el archivo: ' + err.message);
+        return;
+      }
+    } else {
+      blob = pendingFile;
+      mediaUrl = '';
+      mediaType = pendingFile.type.startsWith('video/') ? 'video' : 'image';
+    }
+  }
+
   const record = {
     day: activeDay,
     message: messageInput.value.trim(),
-    blob: pendingFile ? pendingFile : existing.blob || null,
-    mediaType: pendingFile
-      ? (pendingFile.type.startsWith('video/') ? 'video' : 'image')
-      : (existing.mediaType || ''),
+    mediaUrl,
+    mediaType,
+    blob,
     cleared: false
   };
 
-  await CalendarDB.save(record);
+  if (CloudSync.enabled) {
+    record.blob = null; // Firestore no soporta Blob
+    await CloudSync.saveDay(activeDay, record);
+  } else {
+    await CalendarDB.save(record);
+  }
   savedMediaMap[activeDay] = record;
 
   renderCalendar();
@@ -355,11 +450,16 @@ clearMediaBtn.addEventListener('click', async () => {
   const record = {
     day: activeDay,
     message: messageInput.value.trim(),
-    blob: null,
+    mediaUrl: '',
     mediaType: '',
+    blob: null,
     cleared: true
   };
-  await CalendarDB.save(record);
+  if (CloudSync.enabled) {
+    await CloudSync.saveDay(activeDay, record);
+  } else {
+    await CalendarDB.save(record);
+  }
   savedMediaMap[activeDay] = record;
   pendingFile = null;
 
@@ -379,6 +479,21 @@ toggleEditBtn.addEventListener('click', () => {
 // Inicialización
 (async function init() {
   createSnow();
-  savedMediaMap = await CalendarDB.getAll();
+  const cloudOk = await CloudSync.init();
+  if (cloudOk) {
+    try {
+      const data = await CloudSync.load();
+      if (data && data.days) savedMediaMap = data.days;
+      if (data && Array.isArray(data.openedDays)) {
+        openedDays = data.openedDays;
+        localStorage.setItem('adviento_opened_days', JSON.stringify(openedDays));
+      }
+      console.log('☁️ Datos cargados de Firestore');
+    } catch (e) {
+      console.error('❌ Error leyendo Firestore:', e.message);
+    }
+  } else {
+    savedMediaMap = await CalendarDB.getAll();
+  }
   renderCalendar();
 })();
